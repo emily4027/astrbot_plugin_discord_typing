@@ -1,0 +1,19 @@
+{
+  "enabled": {
+    "description": "啟用 Discord 輸入狀態",
+    "type": "bool",
+    "default": true
+  },
+  "interval_seconds": {
+    "description": "輸入狀態續發間隔（秒）",
+    "type": "int",
+    "default": 8,
+    "hint": "須為正整數。Discord 的輸入狀態約十秒後消失。"
+  },
+  "max_seconds": {
+    "description": "每個事件的輸入狀態續發上限（秒）",
+    "type": "int",
+    "default": 120,
+    "hint": "須為正整數。時間到就停止續發。"
+  }
+}

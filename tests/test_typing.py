@@ -1,0 +1,234 @@
+"""以假事件與頻道驗證插件的生命週期及續發行為。"""
+
+import asyncio
+import importlib.util
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+
+class FakeBaseEvent:
+    async def send_typing(self):
+        pass
+
+    async def stop_typing(self):
+        pass
+
+
+class FakeDiscordEvent(FakeBaseEvent):
+    def __init__(self, cached=None, fetched=None):
+        self.session_id = "123"
+        self.client = SimpleNamespace(
+            get_channel=Mock(return_value=cached),
+            fetch_channel=AsyncMock(return_value=fetched),
+        )
+        self.sent = []
+        self.result = None
+
+    async def send(self, message):
+        self.sent.append(message)
+
+    def get_result(self):
+        return self.result
+
+
+class FakeStar:
+    def __init__(self, context):
+        self.context = context
+
+
+def load_plugin():
+    modules = {
+        "astrbot.api": SimpleNamespace(
+            AstrBotConfig=dict, logger=logging.getLogger("discord_typing_test")
+        ),
+        "astrbot.api.event": SimpleNamespace(AstrMessageEvent=FakeBaseEvent),
+        "astrbot.api.star": SimpleNamespace(Context=object, Star=FakeStar),
+        "astrbot.core.platform.sources.discord.discord_platform_event": SimpleNamespace(
+            DiscordPlatformEvent=FakeDiscordEvent
+        ),
+    }
+    path = Path(__file__).resolve().parents[1] / "main.py"
+    spec = importlib.util.spec_from_file_location("discord_typing_test_plugin", path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict("sys.modules", modules):
+        spec.loader.exec_module(module)
+    return module.DiscordTypingPlugin
+
+
+DiscordTypingPlugin = load_plugin()
+ORIGINAL_SEND = FakeDiscordEvent.send
+
+
+class DiscordTypingTests(unittest.IsolatedAsyncioTestCase):
+    async def start_plugin(self, **config):
+        plugin = DiscordTypingPlugin(None, config)
+        self.addAsyncCleanup(plugin.terminate)
+        await plugin.initialize()
+        return plugin
+
+    async def test_install_and_restore(self):
+        plugin = await self.start_plugin()
+        self.assertIsNot(FakeDiscordEvent.send_typing, FakeBaseEvent.send_typing)
+        self.assertIsNot(FakeDiscordEvent.stop_typing, FakeBaseEvent.stop_typing)
+        await plugin.terminate()
+        self.assertNotIn("send_typing", vars(FakeDiscordEvent))
+        self.assertNotIn("stop_typing", vars(FakeDiscordEvent))
+        self.assertIs(FakeDiscordEvent.send, ORIGINAL_SEND)
+
+    async def test_native_implementation_is_preserved(self):
+        native = AsyncMock()
+        with patch.object(FakeDiscordEvent, "send_typing", native):
+            with self.assertLogs("discord_typing_test", level="INFO") as logs:
+                plugin = await self.start_plugin()
+            await plugin.terminate()
+            self.assertIs(FakeDiscordEvent.send_typing, native)
+            self.assertNotIn("stop_typing", vars(FakeDiscordEvent))
+        self.assertIn("讓位", logs.output[0])
+
+    async def test_disabled(self):
+        await self.start_plugin(enabled=False)
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        event = FakeDiscordEvent(cached=channel)
+        await event.send_typing()
+        self.assertIs(FakeDiscordEvent.send_typing, FakeBaseEvent.send_typing)
+        event.client.get_channel.assert_not_called()
+        channel.trigger_typing.assert_not_awaited()
+
+    async def test_cached_channel_triggers_immediately_and_refreshes(self):
+        await self.start_plugin(interval_seconds=1)
+        calls = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        async def trigger():
+            calls.put_nowait(loop.time())
+
+        event = FakeDiscordEvent(cached=SimpleNamespace(trigger_typing=trigger))
+        start = loop.time()
+        await event.send_typing()
+        first = await asyncio.wait_for(calls.get(), 0.75)
+        second = await asyncio.wait_for(calls.get(), 2)
+        self.assertLess(first - start, 0.75)
+        self.assertGreaterEqual(second - first, 0.99)
+        event.client.get_channel.assert_called_once_with(123)
+        event.client.fetch_channel.assert_not_awaited()
+
+    async def test_uncached_channel_uses_fetch(self):
+        plugin = await self.start_plugin()
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        event = FakeDiscordEvent(fetched=channel)
+        await event.send_typing()
+        await asyncio.sleep(0)
+        event.client.fetch_channel.assert_awaited_once_with(123)
+        channel.trigger_typing.assert_awaited_once()
+        self.assertFalse(plugin._tasks[event].done())
+
+    async def test_max_seconds_stops_refresh(self):
+        plugin = await self.start_plugin(interval_seconds=2, max_seconds=1)
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        event = FakeDiscordEvent(cached=channel)
+        await event.send_typing()
+        task = plugin._tasks[event]
+        await asyncio.wait_for(asyncio.shield(task), 1.75)
+        channel.trigger_typing.assert_awaited_once()
+        await event.send_typing()
+        self.assertIs(plugin._tasks[event], task)
+
+    async def test_stop_cancels_pending_trigger(self):
+        plugin = await self.start_plugin()
+        started = asyncio.Event()
+
+        async def trigger():
+            started.set()
+            await asyncio.Future()
+
+        event = FakeDiscordEvent(cached=SimpleNamespace(trigger_typing=trigger))
+        await event.send_typing()
+        await asyncio.wait_for(started.wait(), 1)
+        await event.stop_typing()
+        with self.assertRaises(asyncio.CancelledError):
+            await plugin._tasks[event]
+
+    async def test_duplicate_send_uses_same_task(self):
+        plugin = await self.start_plugin()
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        event = FakeDiscordEvent(cached=channel)
+        await asyncio.gather(event.send_typing(), event.send_typing())
+        channel.trigger_typing.assert_awaited_once()
+        event.client.get_channel.assert_called_once()
+        task = plugin._tasks[event]
+        await event.send_typing()
+        self.assertIs(plugin._tasks[event], task)
+
+    async def test_missing_channel_warns(self):
+        plugin = await self.start_plugin()
+        event = FakeDiscordEvent()
+        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+            await event.send_typing()
+            await plugin._tasks[event]
+        self.assertIn("找不到頻道", logs.output[0])
+
+    async def test_fetch_exception_warns(self):
+        plugin = await self.start_plugin()
+        event = FakeDiscordEvent()
+        event.client.fetch_channel.side_effect = PermissionError
+        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+            await event.send_typing()
+            await plugin._tasks[event]
+        self.assertIn("更新輸入狀態失敗", logs.output[0])
+
+    async def test_trigger_exception_warns(self):
+        plugin = await self.start_plugin()
+        channel = SimpleNamespace(trigger_typing=AsyncMock(side_effect=TimeoutError))
+        event = FakeDiscordEvent(cached=channel)
+        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+            await event.send_typing()
+            await plugin._tasks[event]
+        self.assertIn("更新輸入狀態失敗", logs.output[0])
+
+    async def test_terminate_cancels_all_tasks(self):
+        plugin = await self.start_plugin()
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        events = [FakeDiscordEvent(cached=channel), FakeDiscordEvent(cached=channel)]
+        for event in events:
+            await event.send_typing()
+        tasks = [plugin._tasks[event] for event in events]
+        await plugin.terminate()
+        self.assertTrue(all(task.cancelled() for task in tasks))
+
+    async def test_invalid_settings_restore_defaults(self):
+        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+            plugin = await self.start_plugin(interval_seconds=0, max_seconds=True)
+        self.assertEqual((plugin.interval_seconds, plugin.max_seconds), (8, 120))
+        self.assertEqual(len(logs.output), 2)
+
+    async def test_segment_retriggers_only_when_more_follow(self):
+        plugin = await self.start_plugin()
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        event = FakeDiscordEvent(cached=channel)
+        await event.send_typing()
+        await asyncio.sleep(0)
+        await event.stop_typing()
+        channel.trigger_typing.reset_mock()
+        a, b, c = object(), object(), object()
+        event.result = SimpleNamespace(chain=[a, b, c])
+        await event.send(SimpleNamespace(chain=[a]))
+        await asyncio.gather(*plugin._once_tasks)
+        channel.trigger_typing.assert_awaited_once()
+        await event.send(SimpleNamespace(chain=[c]))
+        await asyncio.gather(*plugin._once_tasks)
+        channel.trigger_typing.assert_awaited_once()
+        self.assertEqual(len(event.sent), 2)
+
+    async def test_segment_skipped_without_llm_typing(self):
+        plugin = await self.start_plugin()
+        channel = SimpleNamespace(trigger_typing=AsyncMock())
+        event = FakeDiscordEvent(cached=channel)
+        a, b = object(), object()
+        event.result = SimpleNamespace(chain=[a, b])
+        await event.send(SimpleNamespace(chain=[a]))
+        self.assertEqual(plugin._once_tasks, set())
+        channel.trigger_typing.assert_not_awaited()
+        self.assertEqual(len(event.sent), 1)
