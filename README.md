@@ -27,10 +27,24 @@ Requirements: AstrBot `>=4.29.4,<5`, Python 3.12+ (AstrBot's own requirement), t
 | `enabled` | `true` | Turn the plugin on/off |
 | `interval_seconds` | `8` | Re-send interval (positive integer) |
 | `max_seconds` | `120` | Stop the periodic re-sending after this many seconds per event (positive integer) |
+| `proactive_enabled` | `true` | Enable `show_typing()` for proactive messages |
+| `proactive_min_seconds` | `1.5` | Minimum wait before a proactive message (0–10 s) |
+| `proactive_max_seconds` | `4.0` | Maximum wait before a proactive message (0–10 s) |
+| `proactive_chars_per_second` | `15` | Typing speed: wait = characters ÷ this, clamped to the min/max |
+
+### Proactive messages (for other plugin authors)
+Messages your plugin sends on its own (scheduled posts, DMs) don't go through the LLM reply flow, so they get no indicator. Since 0.2.0 you can opt in: call `show_typing(umo, text)` **before** your last pre-send check and outside any delivery timeout. It shows the indicator and waits a moment based on the text length, then returns. It returns immediately (never raises) for non-Discord sessions, empty text, or when the plugin is disabled or missing.
+
+```python
+meta = self.context.get_registered_star("astrbot_plugin_discord_typing")
+star = getattr(meta, "star_cls", None) if meta else None
+if callable(getattr(star, "show_typing", None)):
+    await star.show_typing(umo, text)   # then do your final checks and send
+```
 
 ### Known limitations
 - It replaces methods on AstrBot's internal `DiscordPlatformEvent` class. A major refactor of that class in a future AstrBot release may require an update. If anything goes wrong, disabling the plugin in the WebUI restores the original behaviour.
-- Messages sent proactively by other plugins (not through the LLM reply flow) do not get a typing indicator.
+- Messages sent proactively by other plugins only get the indicator if those plugins call `show_typing()` (see above).
 
 ### Tests
 ```bash
@@ -57,9 +71,12 @@ AstrBot WebUI →「插件」→ 從儲存庫網址安裝：`https://github.com/
 
 需求：AstrBot `>=4.29.4,<5`、Python 3.12 以上（AstrBot 本身的需求）、已設定並啟用 Discord 平台與 LLM 提供商；沒有額外依賴（`py-cord` 隨 AstrBot 附帶）。在 AstrBot v4.29.4／Python 3.12 實際使用中。設定說明見上方英文表格（WebUI 裡有中文說明）。
 
+### 主動訊息（給其他插件作者）
+插件自己主動發的訊息（排程貼文、私訊）不經 LLM 回覆流程，預設不會有提示。0.2.0 起可以選用：在送出前的最後檢查與送達逾時**之前**呼叫 `show_typing(umo, text)`，它會顯示「正在輸入」並依字數等一小段再返回；非 Discord、沒有文字、插件停用或不存在時立即返回，不丟例外。呼叫方式見上方英文範例。
+
 ### 已知限制
 - 這個插件會替換 AstrBot 內部 `DiscordPlatformEvent` 類別的方法，日後 AstrBot 大改這個類別時可能要跟著更新；出問題時在 WebUI 停用插件就會還原。
-- 其他插件主動發的訊息（不經 LLM 回覆流程）不會顯示輸入狀態。
+- 其他插件主動發的訊息，要那個插件有呼叫 `show_typing()` 才會顯示輸入狀態。
 
 ## License
 MIT © 2026 emily4027

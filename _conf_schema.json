@@ -15,5 +15,29 @@
     "type": "int",
     "default": 120,
     "hint": "須為正整數。時間到就停止續發。"
+  },
+  "proactive_enabled": {
+    "description": "主動訊息送出前也顯示輸入狀態（show_typing）",
+    "type": "bool",
+    "default": true,
+    "hint": "提供 show_typing(umo, text) 給主動發訊的插件在發送前呼叫；關掉時立即返回。純圖片或語音檔不等。"
+  },
+  "proactive_min_seconds": {
+    "description": "主動訊息最短等待（秒）",
+    "type": "float",
+    "default": 1.5,
+    "hint": "0～10 之間。"
+  },
+  "proactive_max_seconds": {
+    "description": "主動訊息最長等待（秒）",
+    "type": "float",
+    "default": 4.0,
+    "hint": "0～10 之間；等待時間依文字長度在上下限之間。"
+  },
+  "proactive_chars_per_second": {
+    "description": "主動訊息打字速度（字／秒）",
+    "type": "float",
+    "default": 15.0,
+    "hint": "字數除以這個值就是等待秒數，再套上下限。"
   }
 }
