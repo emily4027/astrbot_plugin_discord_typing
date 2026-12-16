@@ -42,6 +42,13 @@ if callable(getattr(star, "show_typing", None)):
     await star.show_typing(umo, text)   # then do your final checks and send
 ```
 
+### Data & privacy
+- Stores **nothing** and reads no message content: it only calls Discord's typing endpoint for the channel the reply goes to. `show_typing()` uses the text only to count its length.
+- Logs short status lines and warnings (e.g. platform name, a channel ID it could not find), never message text.
+
+### Platforms
+**Discord only** (`support_platforms: [discord]`). On other platforms it does nothing.
+
 ### Known limitations
 - It replaces methods on AstrBot's internal `DiscordPlatformEvent` class. A major refactor of that class in a future AstrBot release may require an update. If anything goes wrong, disabling the plugin in the WebUI restores the original behaviour.
 - Messages sent proactively by other plugins only get the indicator if those plugins call `show_typing()` (see above).
@@ -73,6 +80,13 @@ AstrBot WebUI →「插件」→ 從儲存庫網址安裝：`https://github.com/
 
 ### 主動訊息（給其他插件作者）
 插件自己主動發的訊息（排程貼文、私訊）不經 LLM 回覆流程，預設不會有提示。0.2.0 起可以選用：在送出前的最後檢查與送達逾時**之前**呼叫 `show_typing(umo, text)`，它會顯示「正在輸入」並依字數等一小段再返回；非 Discord、沒有文字、插件停用或不存在時立即返回，不丟例外。呼叫方式見上方英文範例。
+
+### 資料與隱私
+- **不存任何資料**，也不讀訊息內容：只對要回覆的頻道呼叫 Discord 的「正在輸入」。`show_typing()` 只用文字算長度。
+- 日誌只記簡短狀態與警告（例：平台名稱、找不到的頻道 ID），不記訊息內容。
+
+### 平台
+**只支援 Discord**（`support_platforms: [discord]`），其他平台不作用。
 
 ### 已知限制
 - 這個插件會替換 AstrBot 內部 `DiscordPlatformEvent` 類別的方法，日後 AstrBot 大改這個類別時可能要跟著更新；出問題時在 WebUI 停用插件就會還原。

@@ -1,0 +1,1 @@
+# 沒有額外依賴：py-cord 隨 AstrBot 附帶
