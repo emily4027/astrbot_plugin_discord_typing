@@ -1,8 +1,8 @@
 """以假事件與頻道驗證插件的生命週期及續發行為。"""
 
 import asyncio
+from contextlib import contextmanager
 import importlib.util
-import logging
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -39,10 +39,41 @@ class FakeStar:
         self.context = context
 
 
+class FakeLogger:
+    """記下插件寫的日誌，給 expect_logs 檢查。"""
+
+    LEVELS = {"INFO": 20, "WARNING": 30}
+
+    def __init__(self):
+        self.records = []
+
+    def info(self, message, *args, **kwargs):
+        self.records.append(("INFO", message % args if args else message))
+
+    def warning(self, message, *args, **kwargs):
+        self.records.append(("WARNING", message % args if args else message))
+
+
+LOGGER = FakeLogger()
+
+
+@contextmanager
+def expect_logs(level):
+    """區塊內至少要有一筆該等級以上的日誌，否則測試失敗。"""
+    start, found = len(LOGGER.records), SimpleNamespace(output=[])
+    yield found
+    found.output.extend(
+        f"{name}:{text}"
+        for name, text in LOGGER.records[start:]
+        if LOGGER.LEVELS[name] >= LOGGER.LEVELS[level]
+    )
+    assert found.output, f"沒有 {level} 以上的日誌"
+
+
 def load_plugin():
     modules = {
         "astrbot.api": SimpleNamespace(
-            AstrBotConfig=dict, logger=logging.getLogger("discord_typing_test")
+            AstrBotConfig=dict, logger=LOGGER
         ),
         "astrbot.api.event": SimpleNamespace(AstrMessageEvent=FakeBaseEvent),
         "astrbot.api.star": SimpleNamespace(Context=object, Star=FakeStar),
@@ -81,7 +112,7 @@ class DiscordTypingTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_implementation_is_preserved(self):
         native = AsyncMock()
         with patch.object(FakeDiscordEvent, "send_typing", native):
-            with self.assertLogs("discord_typing_test", level="INFO") as logs:
+            with expect_logs("INFO") as logs:
                 plugin = await self.start_plugin()
             await plugin.terminate()
             self.assertIs(FakeDiscordEvent.send_typing, native)
@@ -165,7 +196,7 @@ class DiscordTypingTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_channel_warns(self):
         plugin = await self.start_plugin()
         event = FakeDiscordEvent()
-        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+        with expect_logs("WARNING") as logs:
             await event.send_typing()
             await plugin._tasks[event]
         self.assertIn("找不到頻道", logs.output[0])
@@ -174,7 +205,7 @@ class DiscordTypingTests(unittest.IsolatedAsyncioTestCase):
         plugin = await self.start_plugin()
         event = FakeDiscordEvent()
         event.client.fetch_channel.side_effect = PermissionError
-        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+        with expect_logs("WARNING") as logs:
             await event.send_typing()
             await plugin._tasks[event]
         self.assertIn("更新輸入狀態失敗", logs.output[0])
@@ -183,7 +214,7 @@ class DiscordTypingTests(unittest.IsolatedAsyncioTestCase):
         plugin = await self.start_plugin()
         channel = SimpleNamespace(trigger_typing=AsyncMock(side_effect=TimeoutError))
         event = FakeDiscordEvent(cached=channel)
-        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+        with expect_logs("WARNING") as logs:
             await event.send_typing()
             await plugin._tasks[event]
         self.assertIn("更新輸入狀態失敗", logs.output[0])
@@ -199,7 +230,7 @@ class DiscordTypingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(task.cancelled() for task in tasks))
 
     async def test_invalid_settings_restore_defaults(self):
-        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+        with expect_logs("WARNING") as logs:
             plugin = await self.start_plugin(interval_seconds=0, max_seconds=True)
         self.assertEqual((plugin.interval_seconds, plugin.max_seconds), (8, 120))
         self.assertEqual(len(logs.output), 2)
@@ -306,7 +337,7 @@ class ShowTypingTests(unittest.IsolatedAsyncioTestCase):
     async def test_failure_returns_without_raising(self):
         channel = FakeChannel(fail=True)
         plugin = await self.start_plugin(channel)
-        with self.assertLogs("discord_typing_test", level="WARNING") as logs:
+        with expect_logs("WARNING") as logs:
             await plugin.show_typing(self.UMO, "照樣送")
         self.assertIn("照常送出", logs.output[0])
 
@@ -331,7 +362,7 @@ class ShowTypingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(channel.calls, 1)
 
     async def test_invalid_proactive_settings(self):
-        with self.assertLogs("discord_typing_test", level="WARNING"):
+        with expect_logs("WARNING"):
             plugin = await self.start_plugin(FakeChannel(), proactive_min_seconds=0, proactive_max_seconds=99)
         self.assertEqual((plugin.proactive_min, plugin.proactive_max), (1.5, 4.0))
 
@@ -357,6 +388,6 @@ class ShowTypingTests(unittest.IsolatedAsyncioTestCase):
         plugin = await self.start_plugin(Hung())
         loop = asyncio.get_running_loop()
         start = loop.time()
-        with self.assertLogs("discord_typing_test", level="WARNING"):
+        with expect_logs("WARNING"):
             await plugin.show_typing(self.UMO, "卡住")
         self.assertLess(loop.time() - start, 3.5)

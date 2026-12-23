@@ -1,7 +1,7 @@
 name: astrbot_plugin_discord_typing
 display_name: Discord 正在輸入
 author: emily4027
-version: 0.2.0
+version: 0.2.1
 desc: 在 AstrBot 等候 LLM 回覆時，於 Discord 群組頻道與私訊顯示輸入狀態；分段回覆時，段落之間也會續發；另提供 show_typing 讓主動發訊的插件在送出前顯示一小段。
 short_desc: 等候回覆時顯示 Discord 輸入狀態
 repo: https://github.com/emily4027/astrbot_plugin_discord_typing
