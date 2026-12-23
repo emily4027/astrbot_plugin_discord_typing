@@ -1,6 +1,20 @@
-# astrbot_plugin_discord_typing（Discord 正在輸入）
+<div align="center">
+
+<img src="logo.png" width="128" alt="Discord 正在輸入圖示">
+
+# Discord 正在輸入 Discord Typing
+
+**機器人在想的時候，讓 Discord 顯示「正在輸入」**<br>
+Shows "Bot is typing…" in Discord while your AstrBot bot is thinking
+
+[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.29.4%2C%20%3C5-4A90D9)](https://github.com/AstrBotDevs/AstrBot)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Tested on Discord](https://img.shields.io/badge/tested%20on-Discord-5865F2?logo=discord&logoColor=white)](#platforms)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3DA639)](LICENSE)
 
 [English](#english) | [繁體中文](#繁體中文)
+
+</div>
 
 ## English
 
@@ -94,3 +108,6 @@ AstrBot WebUI →「插件」→ 從儲存庫網址安裝：`https://github.com/
 
 ## License
 MIT © 2026 emily4027
+
+The plugin icon (`logo.png`) is **not** covered by MIT: character design by ZipZipPipe and 上善無形, redrawn for this plugin, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (no commercial use).<br>
+圖示 `logo.png` 不在 MIT 範圍：角色造型 ZipZipPipe、上善無形，本插件重新繪製，CC BY-NC-SA 4.0，不能商用。
